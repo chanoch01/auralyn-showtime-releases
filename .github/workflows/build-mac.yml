@@ -7,7 +7,10 @@
 # Set up once, in this repository's Settings → Secrets and variables → Actions:
 #   SOURCE_READ_TOKEN  a fine-grained token, resource owner chanoch01, repository access
 #                      chanoch01/auralyn-showtime only, permission "Contents: Read-only".
-# Publishing into the releases repository itself uses the workflow's own GITHUB_TOKEN.
+#   HIDE_RELEASES      a variable: true keeps new releases as drafts only the owner can see. Set it in
+#                      the code repository too.
+# Publishing into the releases repository itself uses the workflow's own GITHUB_TOKEN. The builds are
+# never attached to a run: anyone signed in to GitHub can download a public repository's artifacts.
 #
 # Run it from Actions → Build Mac → Run workflow, after the Windows release for that version exists
 # (or before: the upload makes the release if it isn't there yet). It builds, for Apple Silicon and
@@ -214,17 +217,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.number }}
+          HIDE: ${{ vars.HIDE_RELEASES }}
         run: |
-          vpk upload github --repoUrl "https://github.com/${{ github.repository }}" \
-            --channel ${{ matrix.rid }} --outputDir Releases --merge --publish \
-            --releaseName "Auralyn Showtime $VERSION" --tag "$TAG" --token "$GH_TOKEN"
+          if [ "$HIDE" = "true" ]; then
+            gh release view "$TAG" --repo "${{ github.repository }}" > /dev/null 2>&1 ||
+              gh release create "$TAG" --repo "${{ github.repository }}" --draft --title "Auralyn Showtime $VERSION" --notes ""
+            # A release that is already public is left alone rather than added to.
+            [ "$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft --jq .isDraft)" = "true" ] ||
+              { echo "::error::$TAG is already public, and HIDE_RELEASES is on. Nothing was added."; exit 1; }
+            gh release upload "$TAG" --repo "${{ github.repository }}" --clobber \
+              Releases/*-"$VERSION"-*.nupkg Releases/*-Setup.pkg Releases/*-Portable.zip "Releases/releases.${{ matrix.rid }}.json"
+          else
+            vpk upload github --repoUrl "https://github.com/${{ github.repository }}" \
+              --channel ${{ matrix.rid }} --outputDir Releases --merge --publish \
+              --releaseName "Auralyn Showtime $VERSION" --tag "$TAG" --token "$GH_TOKEN"
+          fi
           gh release upload "$TAG" "AuralynShowtime-${VERSION}-Mac-${{ matrix.name }}.zip" \
             --repo "${{ github.repository }}" --clobber
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: auralyn-showtime-${{ steps.version.outputs.number }}-mac-${{ matrix.name }}
-          path: |
-            Releases/
-            AuralynShowtime-*-Mac-*.zip
-          retention-days: 14
