@@ -81,17 +81,21 @@ jobs:
       - name: Test on a Mac
         run: |
           set +e
-          dotnet test AuralynShowtime.slnx -c Release -v q -clp:ErrorsOnly --nologo > "$RUNNER_TEMP/test.log" 2>&1
+          dotnet test AuralynShowtime.slnx -c Release -v q -clp:ErrorsOnly --nologo \
+            --logger trx --results-directory "$RUNNER_TEMP/trx" > "$RUNNER_TEMP/test.log" 2>&1
           code=$?
           set -e
           grep -E '^(Passed!|Failed!)' "$RUNNER_TEMP/test.log" | sed -E 's/ - [^ ]+\.dll.*$//' || true
-          grep -E '^[[:space:]]+Failed [A-Za-z0-9_.]+' "$RUNNER_TEMP/test.log" | sed -E 's/ \[.*$//' || true
+          # The names come from the result files (the quiet log leaves them out), without arguments.
+          find "$RUNNER_TEMP/trx" -name '*.trx' -exec cat {} + 2>/dev/null | grep '<UnitTestResult ' | grep 'outcome="Failed"' |
+            sed -E 's/.* testName="([A-Za-z0-9_.]+).*/Failed \1/' | sort -u || true
           if [ "$code" -ne 0 ]; then echo "::error::The tests failed (exit code $code)."; exit "$code"; fi
 
   mac:
     needs: test
-    # Skipped tests (unticked) don't hold the build back; failed ones do.
-    if: ${{ !cancelled() && needs.test.result != 'failure' }}
+    # Only passed tests, or tests unticked by hand, let the build go on. Tests that never ran
+    # (GitHub had no Mac free, which counts as cancelled) hold it back like failed ones.
+    if: ${{ !cancelled() && (needs.test.result == 'success' || !inputs.test) }}
     runs-on: macos-latest
     timeout-minutes: 60
     strategy:
@@ -168,7 +172,7 @@ jobs:
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp -R publish/. "$APP/Contents/MacOS/"
           chmod +x "$APP/Contents/MacOS/AuralynShowtime"
-          cp src/src/AuralynShowtime.Desktop/Assets/Icon/showtime.icns "$APP/Contents/Resources/"
+          cp src/src/AuralynShowtime.UI/Assets/Icon/showtime.icns "$APP/Contents/Resources/"
           cp src/THIRD-PARTY-NOTICES.txt "$APP/Contents/Resources/"
           cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
